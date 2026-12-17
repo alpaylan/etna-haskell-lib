@@ -31,7 +31,8 @@ mkMain ims ips = do
       args <- getArgs
       let ExpArgs workload strategy prop timeout =
             parseExpArgs (head args)
-          test = fromJust $ lookup (strategy, prop) mmap
+      applySeedFlag args
+      let test = fromJust $ lookup (strategy, prop) mmap
       run (workload, strategy, prop) timeout test
 
     mmap :: [((String, String), IO Result)]

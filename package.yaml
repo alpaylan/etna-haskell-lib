@@ -9,6 +9,7 @@ dependencies:
     - hedgehog
     - falsify
     - tasty
+    - optparse-applicative
     - template-haskell
     - timeit
     - silently

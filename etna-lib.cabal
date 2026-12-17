@@ -35,6 +35,7 @@ library
     , falsify
     , hedgehog
     , leancheck
+    , optparse-applicative
     , regex-tdfa
     , silently
     , smallcheck
