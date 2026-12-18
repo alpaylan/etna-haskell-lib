@@ -10,14 +10,18 @@ module Etna.Lib.Strategy.Falsify
 where
 
 import Control.Monad (unless, when)
+import Data.Bits (shiftR)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
+import Data.Word (Word64, Word8)
 import Etna.Lib.Types
-import Etna.Lib.Util (ShrinkMode (..), maxCap, nowSec, shrinkModeFromEnv)
+import Etna.Lib.Util (ShrinkMode (..), etnaSeed, maxCap, nowSec, shrinkModeFromEnv)
+import qualified Options.Applicative as Opt
 import System.IO.Unsafe (unsafePerformIO)
 import Test.Falsify.Generator (Gen)
 import Test.Falsify.Property
 import Test.Tasty.Falsify
+import Test.Tasty.Options (OptionSet)
 import Test.Tasty.Runners hiding (Result)
 import qualified Test.Tasty.Providers as TP
 
@@ -149,10 +153,16 @@ fsRunGen cap app g task = do
             overrideNumTests = Just (fromIntegral cap),
             overrideMaxRatio = Just (fromIntegral cap)
           }
-      go (SingleTest _ t) = TP.run mempty t (\_ -> pure ())
+      go opts (SingleTest _ t) = TP.run opts t (\_ -> pure ())
+
+  -- Seed falsify through its own --falsify-replay tasty option, so the
+  -- same seed reproduces the same trial. Without ETNA_SEED (no --seed
+  -- flag), the option set is empty and the run is unseeded, as before.
+  let falsifyTree = testPropertyWith testOptions "falsify" prop
+  seedOpts <- seedOptionSet falsifyTree
 
   trialStart <- nowSec
-  tastyResult <- go $ testPropertyWith testOptions "falsify" prop
+  tastyResult <- go seedOpts falsifyTree
   -- Force the test output so the lazy ShrinkExplanation inside
   -- `failureRun` actually evaluates. Tasty's IsTest instance for
   -- Falsify already calls renderTestResult internally (see
@@ -190,3 +200,34 @@ fsRunGen cap app g task = do
         Nothing -> (trialEnd - trialStart, 0)
 
   return Result { discards = Just discardsCount, ..}
+
+-- Build the tasty OptionSet for the run: when the runner's --seed flag set
+-- ETNA_SEED, select falsify's --falsify-replay seed through tasty's own
+-- option parser; otherwise empty (all defaults), as before.
+seedOptionSet :: TestTree -> IO OptionSet
+seedOptionSet tree = do
+  mseed <- etnaSeed
+  case mseed of
+    Nothing -> pure mempty
+    Just n -> do
+      let (_, parser) = suiteOptionParser [] tree
+          argv = ["--falsify-replay=" ++ replaySeedHex n]
+          parsed =
+            Opt.execParserPure
+              Opt.defaultPrefs
+              (Opt.info (Opt.helper <*> parser) Opt.fullDesc)
+              argv
+      pure (maybe mempty id (Opt.getParseResult parsed))
+
+-- Falsify's encoded ReplaySeed (Test.Falsify.Internal.Driver.ReplaySeed):
+-- Binary tag 1, then seed and gamma as big-endian Word64s (gamma must be
+-- odd), hex-encoded.
+replaySeedHex :: Int -> String
+replaySeedHex n = concatMap byteHex (1 : word64BE (fromIntegral n) ++ word64BE goldenGamma)
+  where
+    word64BE :: Word64 -> [Word8]
+    word64BE w = map (fromIntegral . (w `shiftR`)) [56, 48 .. 0]
+    goldenGamma = 0x9e3779b97f4a7c15 :: Word64
+    byteHex :: Word8 -> String
+    byteHex b = [hexDigit (b `div` 16), hexDigit (b `mod` 16)]
+    hexDigit d = "0123456789abcdef" !! fromIntegral d

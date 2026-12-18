@@ -9,14 +9,22 @@ where
 import Control.Monad (when)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Etna.Lib.Types
-import Etna.Lib.Util (ShrinkMode (..), maxCap, nowSec, shrinkModeFromEnv)
+import Etna.Lib.Util (ShrinkMode (..), etnaSeed, maxCap, nowSec, shrinkModeFromEnv)
 import qualified Hedgehog as HH
+import System.Environment (setEnv)
 
 hhDefaults :: Int
 hhDefaults = maxCap
 
 hhRunGen :: (Show a) => Int -> Approach -> HH.Gen a -> Strategy a
 hhRunGen cap app gen task = do
+  -- Seed through Hedgehog's own HEDGEHOG_SEED variable ("value gamma",
+  -- Hedgehog.Internal.Config.detectSeed): the same seed reproduces the
+  -- same trial. Unset means unseeded, as before.
+  mseed <- etnaSeed
+  case mseed of
+    Just n -> setEnv "HEDGEHOG_SEED" (show n ++ " " ++ show hedgehogGoldenGamma)
+    Nothing -> pure ()
   testsRef          <- newIORef 0
   discardsRef       <- newIORef 0
   counterexampleRef <- newIORef ""
@@ -103,3 +111,6 @@ hhRunGen cap app gen task = do
   if ok
     then return Result {counterexample = "", pre_counterexample = "", ..}
     else return Result {..}
+  where
+    -- 0x9e3779b97f4a7c15, Hedgehog's golden gamma (odd, as splitmix wants).
+    hedgehogGoldenGamma = 11400714819323198485 :: Integer

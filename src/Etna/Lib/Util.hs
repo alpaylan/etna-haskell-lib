@@ -17,6 +17,8 @@ module Etna.Lib.Util
     leanResumeFromEnv,
     leanCheckpointFromEnv,
     leanCheckpointEvery,
+    etnaSeed,
+    applySeedFlag,
   )
 where
 
@@ -27,7 +29,8 @@ import Data.List (elemIndex, isPrefixOf, nub)
 import Data.String (fromString)
 import GHC.IO (unsafePerformIO)
 import System.Clock (Clock (Monotonic), getTime, toNanoSecs)
-import System.Environment (getEnv, lookupEnv)
+import System.Environment (getEnv, lookupEnv, setEnv)
+import Text.Read (readMaybe)
 
 maxCap :: Int
 maxCap = maxBound
@@ -93,6 +96,28 @@ leanCheckpointFromEnv = lookupEnv "ETNA_LEAN_CHECKPOINT"
 
 leanCheckpointEvery :: Int
 leanCheckpointEvery = 10000
+
+-- The per-trial seed etna passed to the runner via `--seed N` (exported by
+-- applySeedFlag), if any. Nothing means the flag was absent, so strategy
+-- runners behave exactly as before.
+etnaSeed :: IO (Maybe Int)
+etnaSeed = do
+  m <- lookupEnv "ETNA_SEED"
+  pure (m >>= (readMaybe :: String -> Maybe Int))
+
+-- | Handle the optional `--seed N` flag: etna passes a reproducible
+-- per-trial seed to the solve step this way, and the runner exports it as
+-- ETNA_SEED for the strategy runners (QuickCheck's `replay` argument,
+-- Hedgehog's HEDGEHOG_SEED, falsify's --falsify-replay). Without the flag
+-- this is a no-op.
+applySeedFlag :: [String] -> IO ()
+applySeedFlag args =
+  case break (== "--seed") args of
+    (_, []) -> pure ()
+    (_, [_]) -> ioError (userError "--seed needs an integer")
+    (_, _ : s : _) -> case readMaybe s :: Maybe Int of
+      Nothing -> ioError (userError ("--seed needs an integer, got: " ++ s))
+      Just n -> setEnv "ETNA_SEED" (show n)
 
 -- Monotonic wall-clock as fractional seconds. Used by the strategy
 -- modules to time the property body and pre-failure / shrinking phases.
